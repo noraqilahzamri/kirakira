@@ -126,11 +126,13 @@ label input { margin-top: 4px; color: var(--text); }
   font-weight: 600; color: var(--accent); cursor: pointer;
 }
 .totals-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 8px 0; }
-.signed { display: flex; gap: 6px; align-items: stretch; }
-.signed input { flex: 1; min-width: 0; }
+.signed { display: flex; gap: 6px; align-items: stretch; margin-top: 4px; }
+.signed input { flex: 1; min-width: 0; margin: 0; }
 .sign-btn {
-  min-width: 44px; min-height: 44px; border: 1.5px solid var(--accent); border-radius: 10px;
-  background: #fff; color: var(--accent); font-size: 1.2rem; font-weight: 700;
+  display: flex; align-items: center; justify-content: center;
+  width: 44px; min-height: 44px; margin: 0; padding: 0;
+  border: 1.5px solid var(--accent); border-radius: 10px;
+  background: #fff; color: var(--accent); font-size: 1.2rem; font-weight: 700; line-height: 1;
 }
 
 /* Bottom bar */

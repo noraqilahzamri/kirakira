@@ -7,7 +7,7 @@
  *
  * Bump VERSION when the list of app files changes.
  */
-var VERSION = 'v4';
+var VERSION = 'v5';
 var APP_CACHE = 'split-receipt-app-' + VERSION;
 var CDN_CACHE = 'split-receipt-cdn-v1';
 
