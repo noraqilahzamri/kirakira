@@ -1,0 +1,10 @@
+# macOS
+.DS_Store
+
+# Local Claude Code settings
+.claude/
+
+# Real receipt photos stay on this computer (personal data). The OCR text used by the
+# tests is in tests/fixtures/ with card numbers and names masked.
+test-receipts/*
+!test-receipts/.gitkeep

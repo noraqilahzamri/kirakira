@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b7a4b">
+  <title>Split Receipt</title>
+  <meta name="description" content="Snap a receipt, tap your items, see what you owe.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Split Receipt">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Screen 1: Snap -->
+  <section id="screen-snap" class="screen snap" aria-labelledby="snap-title">
+    <h1 id="snap-title" class="app-title">Split Receipt</h1>
+
+    <p id="snap-error" class="warning" role="alert" hidden></p>
+
+    <div class="snap-main">
+      <button type="button" id="snap-btn" class="snap-btn">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="44" height="44"><path fill="currentColor" d="M9 3 7.2 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3H9Zm3 5a5 5 0 1 1 0 10 5 5 0 0 1 0-10Zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z"/></svg>
+        <span>Snap Receipt</span>
+      </button>
+      <button type="button" id="gallery-btn" class="link">Choose from gallery</button>
+      <button type="button" id="manual-btn" class="link small">Type items instead</button>
+    </div>
+
+    <input type="file" id="camera-input" accept="image/*" capture="environment" hidden>
+    <input type="file" id="gallery-input" accept="image/*" hidden>
+
+    <div id="recent" class="recent" hidden>
+      <h2 id="recent-title" class="label">Last receipt</h2>
+      <ul id="recent-list" class="recent-list"></ul>
+    </div>
+  </section>
+
+  <!-- Reading the photo -->
+  <section id="screen-reading" class="screen reading" aria-labelledby="reading-title" hidden>
+    <img id="reading-photo" class="reading-photo" alt="Your receipt photo">
+    <h1 id="reading-title" class="reading-title">Reading receipt…</h1>
+    <progress id="reading-progress" max="1" value="0"></progress>
+    <p id="reading-stage" class="hint" aria-live="polite">Preparing photo</p>
+    <p class="hint small">This can take up to a minute. Your photo stays on this phone.</p>
+    <button type="button" id="cancel-btn" class="secondary">Cancel</button>
+  </section>
+
+  <!-- Screen 2: Tap your items -->
+  <section id="screen-items" class="screen" aria-labelledby="items-title" hidden>
+    <header class="top">
+      <button type="button" class="link back-btn" data-back>‹ Back</button>
+      <h1 id="items-title">Tap your items</h1>
+      <label class="name-field"><span class="visually-hidden">Receipt name</span>
+        <input id="receipt-name" autocomplete="off" maxlength="40" placeholder="Receipt name">
+      </label>
+      <p class="hint">Tap what you ate. Long-press to edit.</p>
+    </header>
+
+    <p id="warning" class="warning" role="status" hidden></p>
+
+    <ul id="item-list" class="items"></ul>
+
+    <div id="empty" class="empty" hidden>
+      <p>No items yet.</p>
+      <button type="button" id="sample-btn" class="link">Load a sample receipt</button>
+    </div>
+
+    <button type="button" id="add-item" class="secondary wide">+ Add item</button>
+    <p class="center"><button type="button" id="friends-btn" class="link">+ Split with friends</button></p>
+
+    <details id="totals" class="totals">
+      <summary>Receipt totals</summary>
+      <div class="totals-grid">
+        <label>Subtotal <input data-charge="subtotal" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
+        <label>Service charge <input data-charge="service" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
+        <label>SST / tax <input data-charge="tax" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
+        <label>Discount <input data-charge="discount" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
+        <label>Rounding <input data-charge="rounding" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
+        <label>Total <input data-charge="total" inputmode="decimal" autocomplete="off" placeholder="0.00"></label>
+      </div>
+    </details>
+
+    <details id="scanned" class="totals" hidden>
+      <summary>Scanned text</summary>
+      <pre id="scanned-text" class="scanned-text"></pre>
+    </details>
+
+    <div class="bottom-bar">
+      <div class="my-total">
+        <span class="label">My total</span>
+        <output id="my-total" class="big" aria-live="polite">RM 0.00</output>
+      </div>
+      <button type="button" id="done-btn" class="primary">Done</button>
+    </div>
+  </section>
+
+  <!-- Screen 3: Result -->
+  <section id="screen-result" class="screen" aria-labelledby="result-label" hidden>
+    <header class="top">
+      <button type="button" class="link back-btn" data-back>‹ Back to items</button>
+    </header>
+
+    <div class="result-head">
+      <p id="result-label" class="label">You owe</p>
+      <p id="result-total" class="huge">RM 0.00</p>
+    </div>
+
+    <ul id="breakdown" class="breakdown"></ul>
+
+    <div class="bottom-actions">
+      <button type="button" id="share-btn" class="primary wide">Share to WhatsApp</button>
+      <button type="button" id="new-btn" class="link">New receipt</button>
+    </div>
+  </section>
+
+  <!-- Split with friends -->
+  <section id="screen-friends" class="screen friends" aria-labelledby="friends-title" hidden>
+    <header class="top">
+      <button type="button" class="link back-btn" data-back>‹ Back</button>
+      <h1 id="friends-title">Split with friends</h1>
+      <p id="friends-hint" class="hint">Add people, pick one, then tap what they had.</p>
+    </header>
+
+    <div class="people" role="group" aria-label="People">
+      <div id="people-list" class="chips"></div>
+      <form id="add-person" class="add-person">
+        <label for="person-name" class="visually-hidden">Name</label>
+        <input id="person-name" autocomplete="off" autocapitalize="words" enterkeyhint="done" placeholder="Name" maxlength="20">
+        <button type="submit" class="secondary">Add</button>
+      </form>
+      <div id="name-suggestions" class="chips suggestions" aria-label="Quick add"></div>
+    </div>
+
+    <p id="friends-warning" class="warning" role="status" hidden></p>
+
+    <ul id="friends-items" class="items"></ul>
+
+    <div id="friends-bar" class="bottom-panel">
+      <ul id="friends-totals" class="person-totals" aria-live="polite"></ul>
+      <button type="button" id="friends-share" class="primary wide">Share to WhatsApp</button>
+    </div>
+  </section>
+
+  <!-- Add / edit item -->
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form id="editor-form" method="dialog">
+      <h2 id="editor-title">Edit item</h2>
+      <label>Name <input id="ed-name" autocomplete="off" required></label>
+      <div class="row">
+        <label class="qty">Qty <input id="ed-qty" inputmode="numeric" autocomplete="off" placeholder="1"></label>
+        <label>Price (RM) <input id="ed-price" inputmode="decimal" autocomplete="off" required placeholder="0.00"></label>
+      </div>
+      <p class="hint">Price is the line total, as printed on the receipt.</p>
+      <div class="dialog-actions">
+        <button type="button" id="ed-delete" class="danger">Delete</button>
+        <button type="button" id="ed-cancel" class="secondary">Cancel</button>
+        <button type="submit" class="primary">Done</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="db.js"></script>
+  <script src="calc.js"></script>
+  <script src="parse.js"></script>
+  <script src="ocr.js"></script>
+  <script src="app.js"></script>
+  <script src="friends.js"></script>
+  <script>
+    // Offline support. Service workers need https (GitHub Pages) or localhost;
+    // on http://<laptop-ip> the app still works, just not offline.
+    if ('serviceWorker' in navigator && window.isSecureContext) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('sw.js').then(function () {
+          return navigator.serviceWorker.ready;
+        }).then(function () {
+          // Fetch the text reader once in the background so the first photo can be read offline.
+          setTimeout(function () { if (window.OCR) window.OCR.prefetch(); }, 3000);
+        }).catch(function (e) { console.warn('Offline support unavailable', e); });
+      });
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,207 @@
+// Run with: node tests/parse.test.js
+'use strict';
+var assert = require('assert');
+var P = require('../parse.js');
+
+var tests = [];
+function test(name, fn) { tests.push([name, fn]); }
+
+function simple(items) {
+  return items.map(function (i) { return [i.name, i.qty, i.priceSen]; });
+}
+
+test('basic mamak receipt', function () {
+  var text = [
+    'RESTORAN SRI MAJU',
+    'No. 12, Jalan Ampang, KL',
+    'Tel: 03-1234 5678',
+    'Table: 5   Pax: 3',
+    'Date: 11/12/2026  19:42',
+    '',
+    'Nasi Lemak Ayam        12.90',
+    '2 x Teh Tarik           7.00',
+    'Roti Canai              3.00',
+    'Mee Goreng Mamak       11.50',
+    '',
+    'Subtotal               34.40',
+    'Service Charge 10%      3.44',
+    'SST 6%                  2.06',
+    'Rounding                0.00',
+    'TOTAL                  39.90',
+    'Cash                   50.00',
+    'Change                 10.10'
+  ].join('\n');
+  var r = P.parseReceipt(text);
+  assert.strictEqual(r.name, 'Restoran Sri Maju');
+  assert.deepStrictEqual(simple(r.items), [
+    ['Nasi Lemak Ayam', 1, 1290],
+    ['Teh Tarik', 2, 700],
+    ['Roti Canai', 1, 300],
+    ['Mee Goreng Mamak', 1, 1150]
+  ]);
+  assert.deepStrictEqual(r.charges, { subtotal: 3440, service: 344, tax: 206, discount: null, rounding: 0, total: 3990 });
+});
+
+test('qty columns, unit prices, tax codes and OCR noise', function () {
+  var text = [
+    'Kopitiam Lama',
+    'TAX INVOICE',
+    'Qty Item            Price   Amt',
+    '2  Kopi O Ais        2.80   5.60 SR',
+    '1  Kaya Toast        4.50   4.50 SR',
+    'Char Kuey Teow x2           2O.OO',
+    'Ice Lemon Tea @3.20 x 3     9.60',
+    '| Nasi Goreng Kampung |     l2.90',
+    'Sub Total                  52.60',
+    'Svc Chg 10%                 5.26',
+    'Service Tax 6%              3.47',
+    'Discount                  -5.00',
+    'Rounding Adj               -0.03',
+    'Grand Total               56.30',
+    'VISA                      56.30'
+  ].join('\n');
+  var r = P.parseReceipt(text);
+  assert.strictEqual(r.name, 'Kopitiam Lama');
+  assert.deepStrictEqual(simple(r.items), [
+    ['Kopi O Ais', 2, 560],
+    ['Kaya Toast', 1, 450],
+    ['Char Kuey Teow', 2, 2000],
+    ['Ice Lemon Tea', 3, 960],
+    ['Nasi Goreng Kampung', 1, 1290]
+  ]);
+  assert.deepStrictEqual(r.charges, { subtotal: 5260, service: 526, tax: 347, discount: 500, rounding: -3, total: 5630 });
+});
+
+test('"Total" then "Grand Total": first total becomes subtotal', function () {
+  var text = 'Burger 15.00\nFries 6.00\nTotal 21.00\nSST 8% 1.68\nGrand Total RM 22.68\nCredit Card 22.70';
+  var r = P.parseReceipt(text);
+  assert.strictEqual(r.items.length, 2);
+  assert.strictEqual(r.charges.subtotal, 2100);
+  assert.strictEqual(r.charges.tax, 168);
+  assert.strictEqual(r.charges.total, 2268);
+});
+
+test('lines without prices and junk are ignored', function () {
+  var r = P.parseReceipt('Thank you!\nTotal Qty: 3\n12/12/2026\n-- 1.00\nWifi password: abc');
+  assert.strictEqual(r.items.length, 0);
+  assert.strictEqual(r.charges.total, null);
+});
+
+test('splitPrice handles RM, commas and decimals with comma', function () {
+  assert.deepStrictEqual(P.splitPrice('Set Lunch RM 1,234.50'), { label: 'Set Lunch', sen: 123450, weak: false });
+  assert.deepStrictEqual(P.splitPrice('Kopi 2,80'), { label: 'Kopi', sen: 280, weak: false });
+  assert.deepStrictEqual(P.splitPrice('Member (2.00)'), { label: 'Member', sen: -200, weak: false });
+  assert.strictEqual(P.splitPrice('Table 12'), null);
+});
+
+// ---- Real receipts: OCR text captured from the photos in test-receipts/ ----
+// Expected values are what the receipt says, except where the OCR itself misread a digit
+// (noted inline). Those slips are what the app's "doesn't add up" warning is for.
+var fs = require('fs');
+var path = require('path');
+function fixture(name) { return fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf8'); }
+
+test('real: Oriental Kopi (IMG_9559)', function () {
+  var r = P.parseReceipt(fixture('oriental-kopi.txt'));
+  assert.strictEqual(r.name, 'Orientay Coffee'); // OCR: "Oriental" → "Orientay"
+  assert.deepStrictEqual(simple(r.items), [
+    ['Sirap Bandung Cincau', 1, 1090],
+    ['Oriental Curry Laksa (Meehoon', 1, 1880], // printed 18.90
+    ['Oriental Prawn Mee(Meehoon M', 1, 2590],
+    ['Sirap Limau Ice', 1, 890],
+    ['Butter Kaya Toast (Pandan)', 1, 550]
+  ]);
+  assert.deepStrictEqual(r.charges, { subtotal: 7010, service: 701, tax: 421, discount: null, rounding: -2, total: 8130 });
+});
+
+test('real: Le Shrimp Noodle Bar (IMG_9973)', function () {
+  var r = P.parseReceipt(fixture('le-shrimp.txt'));
+  assert.strictEqual(r.name, 'Le Shrimp');
+  assert.deepStrictEqual(simple(r.items), [
+    ['Mineral Water 60om1', 1, 390],
+    ['Big Prahnschicken Roll Shri', 1, 3690],
+    ['Le Signature Trio Shrimp Br', 1, 3890],
+    ['Big Prawn Shrimp Broth', 1, 3490],
+    ['Chicken Dump Thick Chicken', 1, 880], // printed 8.90
+    ['Garlic Honey Soy Chicken Wi', 1, 2290], // OCR read code "B9" as "89"; stripped as a code
+    ['French Fries', 1, 1190],
+    ['Le Signature Trio Tossed Ra', 1, 3390]
+  ]);
+  assert.deepStrictEqual(r.charges, { subtotal: 19220, service: 1922, tax: 1153, discount: null, rounding: null, total: 22295 });
+});
+
+test('real: StoreHub multi-line items (dbfc2658, low-quality photo)', function () {
+  var r = P.parseReceipt(fixture('storehub.txt'));
+  assert.strictEqual(r.name, 'BH Unicorn');
+  assert.deepStrictEqual(simple(r.items), [
+    ['Sparkling Yuzu Lemonade', 1, 1600], // printed 15.00
+    ['Watermelon Juice', 1, 1200],
+    ['Nasi Lemak Platter', 1, 2600],
+    ['Signature Char Kuey Teow', 1, 2700],
+    ['Crispy Salmon Spring Rolls', 1, 1900]
+    // "Take Away Charges 3.00" is unreadable in this photo
+  ]);
+  assert.strictEqual(r.charges.subtotal, 10200);
+  assert.strictEqual(r.charges.total, null); // the totals block is too blurred to trust
+});
+
+// IMG_4724: "name PRICE QTY AMOUNT" columns, "L Beef 0.00" option lines, shadow over the prices.
+test('real: Kimchi receipt, shadow-corrected reading (IMG_4724)', function () {
+  var r = P.parseReceipt(fixture('kimchi-pass2-shadow-fixed.txt'));
+  assert.deepStrictEqual(simple(r.items), [
+    ['Set3 Kimchi Fried Rice', 1, 1890],
+    ['SetB Soft Tofu Stew', 1, 2290], // OCR: "Set8" → "SetB"
+    ['Set14 Spicy Stew', 1, 2490],
+    ['Plain Water', 1, 190] // amount column unreadable ("RY 160"): price × qty used
+  ]);
+  // Sub-total label unreadable → found as the line worth the item sum; total taken from the VISA line.
+  assert.deepStrictEqual(r.charges, { subtotal: 6860, service: 686, tax: 412, discount: null, rounding: 0, total: 7958 });
+  assert.ok(P.scoreParse(r).consistent);
+});
+
+test('real: Kimchi receipt, plain reading misses the plain water and scores lower', function () {
+  var r1 = P.parseReceipt(fixture('kimchi-pass1.txt'));
+  var r2 = P.parseReceipt(fixture('kimchi-pass2-shadow-fixed.txt'));
+  assert.strictEqual(r1.items.length, 3);
+  assert.strictEqual(r1.charges.subtotal, 6860);
+  assert.strictEqual(r1.charges.service, 686); // "RM 6.86 B= -. %": three specks after the price
+  assert.strictEqual(r1.charges.total, 7958);
+  assert.ok(!P.scoreParse(r1).consistent);
+  assert.ok(P.scoreParse(r2).score > P.scoreParse(r1).score);
+});
+
+test('mergeReadings: items from one reading, charges from the other', function () {
+  // Reading 1: an item misread (18.80), charges right. Reading 2: items right, service misread (1.01).
+  var r1 = P.parseReceipt('Laksa 18.80\nToast 5.50\nKopi 3.00\nSubtotal 27.40\nService 10% 2.74\nSST 6% 1.64\nTotal 31.78');
+  var r2 = P.parseReceipt('Laksa 18.90\nToast 5.50\nKopi 3.00\nSubtotal 27.40\nService 10% 1.01\nSST 6% 1.64\nTotal 31.78');
+  var m = P.mergeReadings(r1, r2);
+  assert.deepStrictEqual(m.items.map(function (i) { return i.priceSen; }), [1890, 550, 300]);
+  assert.strictEqual(m.charges.service, 274);
+  assert.ok(P.scoreParse(m).consistent);
+  // Different subtotals: no mixing, best score wins.
+  var r3 = P.parseReceipt('Laksa 18.90\nSubtotal 18.90\nTotal 18.90');
+  assert.strictEqual(P.mergeReadings(r1, r3), r3);
+});
+
+test('specks and repeated numbers around qty and menu code', function () {
+  var r = P.parseReceipt('1 Wn B5 CHICKEN DUMP THICK CHICKEN 8.90\n2 1 E3.LE SIGNATURE TRIO TOSSED RA 33.90\n1 1 901B. Butter Kaya Toast 5.50\n3 Layer Tea 9.00');
+  assert.deepStrictEqual(simple(r.items), [
+    ['Chicken Dump Thick Chicken', 1, 890],
+    ['Le Signature Trio Tossed Ra', 1, 3390],
+    ['Butter Kaya Toast', 1, 550],
+    ['Layer Tea', 3, 900] // known limitation: a name starting with a number reads as a quantity
+  ]);
+});
+
+test('columns: amount column wins, price × qty fills in when it is unreadable', function () {
+  var r = P.parseReceipt('Teh Tarik 2.50 2 RM 5.00\nNasi Lemak 12.90 1 RM ??\nExtra Egg 0.00 1 RM 0.00');
+  assert.deepStrictEqual(simple(r.items), [['Teh Tarik', 2, 500], ['Nasi Lemak', 1, 1290]]);
+});
+
+var failed = 0;
+tests.forEach(function (t) {
+  try { t[1](); console.log('  ok  ' + t[0]); }
+  catch (e) { failed++; console.log('FAIL  ' + t[0] + '\n      ' + e.message); }
+});
+console.log(failed ? '\n' + failed + ' failed' : '\nAll ' + tests.length + ' tests passed');
+process.exit(failed ? 1 : 0);
