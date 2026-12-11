@@ -1,4 +1,4 @@
-/* Split Receipt – "Split with friends" mode.
+/* kirakira – "Split with friends" mode.
  * Separate from the my-share (÷) mode: it keeps its own people and assignments in state.friends.
  */
 (function () {
@@ -10,7 +10,7 @@
 
   var NAMES_KEY = 'splitReceipt.names.v1';
   // Dark enough for white text (WCAG AA) and distinct from each other.
-  var COLORS = ['#0b7a4b', '#1a5fd0', '#b3261e', '#7b3fb5', '#9a4d00', '#00727a', '#a3166d', '#4a5568'];
+  var COLORS = ['#b5530f', '#0b7a4b', '#2e6a9e', '#7b3fb5', '#b3261e', '#00727a', '#a3166d', '#4a5568'];
 
   function F() { return App.state().friends; }
   function receipt() { return App.state().receipt; }
@@ -35,7 +35,17 @@
   function rememberName(name) {
     var list = recentNames().filter(function (n) { return n.toLowerCase() !== name.toLowerCase(); });
     list.unshift(name);
-    try { localStorage.setItem(NAMES_KEY, JSON.stringify(list.slice(0, 12))); } catch (e) { /* ignore */ }
+    try {
+      localStorage.setItem(NAMES_KEY, JSON.stringify(list.slice(0, 12)));
+    } catch (e) { /* ignore */ }
+  }
+
+  /** Remove a name from the quick-add chips for good ("Me" always stays). */
+  function forgetName(name) {
+    var list = recentNames().filter(function (n) { return n.toLowerCase() !== name.toLowerCase(); });
+    try {
+      localStorage.setItem(NAMES_KEY, JSON.stringify(list));
+    } catch (e) { /* ignore */ }
   }
 
   // ---------- People ----------
@@ -153,19 +163,34 @@
   function renderSuggestions() {
     var taken = F().people.map(function (p) { return p.name.toLowerCase(); });
     var names = recentNames();
+    try { localStorage.removeItem('splitReceipt.hideMe.v1'); } catch (e) { /* ignore */ }
     if (names.every(function (n) { return n.toLowerCase() !== 'me'; })) names.push('Me');
     names = names.filter(function (n) { return taken.indexOf(n.toLowerCase()) < 0; }).slice(0, 8);
     var box = $('name-suggestions');
     box.textContent = '';
     box.hidden = !names.length;
     names.forEach(function (n) {
+      var group = document.createElement('span');
+      group.className = 'suggestion-group';
       var b = document.createElement('button');
       b.type = 'button';
       b.className = 'chip suggestion';
       b.textContent = '+ ' + n;
       b.setAttribute('aria-label', 'Add ' + n);
       b.addEventListener('click', function () { addPerson(n); });
-      box.appendChild(b);
+      group.appendChild(b);
+      if (n.toLowerCase() !== 'me') {
+        var x = document.createElement('button');
+        x.type = 'button';
+        x.className = 'chip-remove';
+        x.textContent = '×';
+        x.setAttribute('aria-label', 'Remove ' + n + ' from the name list');
+        x.addEventListener('click', function () { forgetName(n); render(); });
+        group.appendChild(x);
+      } else {
+        b.classList.add('solo');
+      }
+      box.appendChild(group);
     });
   }
 

@@ -145,6 +145,28 @@ test('real: StoreHub multi-line items (dbfc2658, low-quality photo)', function (
   assert.strictEqual(r.charges.total, null); // the totals block is too blurred to trust
 });
 
+// Same photo after straightening the bent paper and thresholding: the totals block is readable.
+test('real: StoreHub receipt, straightened reading', function () {
+  var r = P.parseReceipt(fixture('storehub-straightened.txt'));
+  assert.strictEqual(r.name, 'BH Unicorn');
+  // Yuzu misread 16.00; the "Take Away 3.00" price row (printed over a dotted line) is lost,
+  // but the item is kept with no price so it can be filled in.
+  assert.strictEqual(r.items.length, 6);
+  assert.deepStrictEqual(simple([r.items[5]]), [['Take Away Charges - Disposable', 1, 0]]);
+  assert.deepStrictEqual(r.charges, {
+    subtotal: 10200, service: 1020, tax: 612, discount: null,
+    rounding: -2, // "~RM 0.02": the sign comes from the total
+    total: 11830
+  });
+});
+
+test('summary tax lines after the total are ignored; "Exe Tax" is the subtotal', function () {
+  var r = P.parseReceipt('Nasi Goreng 10.00\nTeh Ais 5.00\nTotal Sales (Exe Tax) RM 15.00\nSST 6% 0.90\nTOTAL 15.90\nSST @ 6% 15.00 0.90');
+  assert.strictEqual(r.charges.subtotal, 1500);
+  assert.strictEqual(r.charges.tax, 90);
+  assert.strictEqual(r.charges.total, 1590);
+});
+
 // IMG_4724: "name PRICE QTY AMOUNT" columns, "L Beef 0.00" option lines, shadow over the prices.
 test('real: Kimchi receipt, shadow-corrected reading (IMG_4724)', function () {
   var r = P.parseReceipt(fixture('kimchi-pass2-shadow-fixed.txt'));
@@ -191,6 +213,43 @@ test('specks and repeated numbers around qty and menu code', function () {
     ['Butter Kaya Toast', 1, 550],
     ['Layer Tea', 3, 900] // known limitation: a name starting with a number reads as a quantity
   ]);
+});
+
+test('merge: neither reading adds up, items missed by the better one are added', function () {
+  var a = P.parseReceipt('Yuzu Lemonade 16.00\nWatermelon Juice 12.00\nSubtotal 31.00\nService 3.10\nTotal 34.10');
+  var b = P.parseReceipt('Yuzu Lemonade 16.00\nTake Away Charges 3.00\nSubtotal 31.00');
+  var m = P.mergeReadings(a, b);
+  assert.deepStrictEqual(m.items.map(function (i) { return i.name; }), ['Yuzu Lemonade', 'Watermelon Juice', 'Take Away Charges']);
+  assert.strictEqual(m.charges.total, 3410);
+  // Even if another item is misread (sum goes a little over the subtotal), the item is kept.
+  var c = P.parseReceipt('Yuzu Lemonade 16.00\nWatermelon Juice 13.00\nSubtotal 31.00\nService 3.10\nTotal 34.10');
+  assert.strictEqual(P.mergeReadings(c, b).items.length, 3);
+  // …but not something far too big.
+  var d = P.parseReceipt('Big Platter 25.00\nSubtotal 31.00');
+  assert.strictEqual(P.mergeReadings(a, d).items.length, 2);
+});
+
+test('more OCR junk around codes, quantities and (P) tags', function () {
+  var r = P.parseReceipt([
+    '\\            \'WN     B5 CHICKEN DUMP THICK CHICKEN 8.90',
+    '   :     i 1    BG GARLIC HONEY SOY CHICKEN WI 22.90   pad',
+    "'    $2          1     E3.LE SIGNATURE TRIO TOSSED RA 33.90",
+    '1     G8. MINERAL WATER 800ML          3.90'
+  ].join('\n'));
+  assert.deepStrictEqual(simple(r.items), [
+    ['Chicken Dump Thick Chicken', 1, 890],
+    ['Garlic Honey Soy Chicken Wi', 1, 2290], // "BG" = misread menu code B9
+    ['Le Signature Trio Tossed Ra', 1, 3390],
+    ['Mineral Water 800ml', 1, 390]
+  ]);
+  var s = P.parseReceipt([
+    'Item   Price  Qty',
+    '*Sparkling Yuzu Lemonade', 'Having Here', '15.00   1   0.00   15.00',
+    'Lop) Watermelon Juice', 'Ice, Having Here', '12.00   1   0.00   12.00',
+    'J *(P) Signature Char Kuey Teow                       Ca', 'Normal, Having Here', '27.00   1   0.00   27.00'
+  ].join('\n'));
+  assert.deepStrictEqual(s.items.map(function (i) { return i.name; }),
+    ['Sparkling Yuzu Lemonade', 'Watermelon Juice', 'Signature Char Kuey Teow']);
 });
 
 test('columns: amount column wins, price × qty fills in when it is unreadable', function () {

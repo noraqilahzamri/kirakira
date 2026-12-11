@@ -1,4 +1,4 @@
-/* Split Receipt – receipt history in IndexedDB (on this device only). */
+/* kirakira – receipt history in IndexedDB (on this device only). */
 (function (root) {
   'use strict';
 

@@ -1,4 +1,4 @@
-# Split Receipt
+# kirakira
 
 Snap a photo of a restaurant receipt, tap the items you ate, and see exactly how much you owe,
 including your fair share of service charge and tax. Or split the whole bill with friends.

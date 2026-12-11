@@ -1,5 +1,5 @@
 /*
- * Split Receipt – calculation logic.
+ * kirakira – calculation logic.
  * Pure functions only: no DOM, no storage. All money is handled in sen (integer cents).
  * Works in the browser (window.Calc) and in Node (module.exports) for tests.
  */

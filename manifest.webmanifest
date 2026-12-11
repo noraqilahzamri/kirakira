@@ -1,13 +1,13 @@
 {
-  "name": "Split Receipt",
-  "short_name": "Split Receipt",
+  "name": "kirakira – jom kira bil",
+  "short_name": "kirakira",
   "description": "Snap a receipt, tap your items, see what you owe.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#ffffff",
-  "theme_color": "#0b7a4b",
+  "background_color": "#fdf8f2",
+  "theme_color": "#f6c89a",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

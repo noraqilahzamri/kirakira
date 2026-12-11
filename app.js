@@ -1,4 +1,4 @@
-/* Split Receipt – UI for screens 2 (Tap your items) and 3 (Result). */
+/* kirakira – UI for screens 2 (Tap your items) and 3 (Result). */
 (function () {
   'use strict';
 
@@ -136,6 +136,8 @@
 
   function updateItemRow(li, item) {
     var price = li.querySelector('.price');
+    price.classList.toggle('needs-price', !item.priceSen);
+    if (!item.priceSen) { price.textContent = 'Add price'; return; } // price unreadable in the photo
     if (!has(state.mine, item.id)) {
       price.textContent = C.formatAmount(item.priceSen);
       return;
@@ -182,6 +184,8 @@
     });
     btn.addEventListener('click', function () {
       if (fired) { fired = false; return; }
+      var item = state.receipt.items.find(function (it) { return it.id === id; });
+      if (item && !item.priceSen) { openEditor(id); return; } // fill in the missing price first
       toggle(id);
     });
   }
@@ -239,6 +243,17 @@
     });
   });
 
+  // Phone number pads have no minus key, so rounding gets a ± button.
+  $('rounding-sign').addEventListener('click', function () {
+    var input = document.querySelector('[data-charge="rounding"]');
+    var v = input.value.trim();
+    input.value = v.charAt(0) === '-' ? v.slice(1) : '-' + v;
+    state.receipt.charges.rounding = C.toSen(input.value);
+    save();
+    updateSummary();
+    if (state.receipt.charges.rounding === null) input.focus();
+  });
+
   // ---------- Item editor ----------
 
   var editingId = null;
@@ -250,7 +265,7 @@
     $('editor-title').textContent = item ? 'Edit item' : 'Add item';
     $('ed-name').value = item ? item.name : '';
     $('ed-qty').value = item && item.qty > 1 ? item.qty : '';
-    $('ed-price').value = item ? C.formatAmount(item.priceSen) : '';
+    $('ed-price').value = item && item.priceSen ? C.formatAmount(item.priceSen) : '';
     $('ed-delete').hidden = !item;
     editor.showModal();
     if (!item) $('ed-name').focus();
@@ -518,31 +533,36 @@
       return function (p) {
         if (token !== readingToken) return;
         var reading = p.stage === 'Reading receipt';
-        $('reading-stage').textContent = (pass === 2 ? 'Checking again (shadows)' : p.stage) +
+        var label = pass === 2 ? 'Checking again (shadows)' : pass >= 3 ? 'Trying harder (straightening)' : p.stage;
+        $('reading-stage').textContent = label +
           (reading ? ' · ' + Math.round(p.progress * 100) + '%' : '');
-        // Pass 1: loading 0–30%, reading 30–100%. Pass 2 restarts the bar.
+        // Loading 0–30%, reading 30–100%; each later pass restarts the bar.
         $('reading-progress').value = reading ? 0.3 + 0.7 * p.progress : 0.3 * p.progress;
       };
     };
-    var first;
 
-    // Read once as is. If the result doesn't add up (e.g. a shadow hid some prices),
-    // read again with shadows lifted and keep whichever reading adds up better.
-    window.OCR.readReceipt(file, progress(1)).then(function (text) {
-      if (token !== readingToken) return null;
-      first = { text: text, parsed: P.parseReceipt(text) };
-      if (P.scoreParse(first.parsed).consistent) return first;
-      return window.OCR.readReceipt(file, progress(2), { flatten: true }).then(function (text2) {
-        var second = P.parseReceipt(text2);
-        return {
-          text: text + '\n\n--- second reading (shadows lifted) ---\n\n' + text2,
-          parsed: P.mergeReadings(first.parsed, second)
+    // Read once as is. If the result doesn't add up, read again with shadows lifted, and if it
+    // still doesn't, once more with the photo straightened, cropped and enlarged (bent or tilted
+    // receipts, small WhatsApp photos). Readings are combined, keeping what adds up best.
+    var passes = [null, { flatten: true }, { deep: true }];
+    var labels = ['', 'second reading (shadows lifted)', 'third reading (straightened)'];
+    var step = function (i, best) {
+      if (i >= passes.length || (best && P.scoreParse(best.parsed).consistent)) return best;
+      return window.OCR.readReceipt(file, progress(i + 1), passes[i] || undefined).then(function (text) {
+        if (token !== readingToken) return null;
+        var parsed = P.parseReceipt(text);
+        var next = !best ? { text: text, parsed: parsed } : {
+          text: best.text + '\n\n--- ' + labels[i] + ' ---\n\n' + text,
+          parsed: P.mergeReadings(best.parsed, parsed)
         };
+        return step(i + 1, next);
       }, function (err) {
-        if (err && err.name === 'AbortError') throw err;
-        return first; // second reading failed: keep the first
+        if (!best || (err && err.name === 'AbortError')) throw err;
+        return best; // a later reading failed: keep what we have
       });
-    }).then(function (best) {
+    };
+
+    step(0, null).then(function (best) {
       if (!best || token !== readingToken) return;
       var parsed = best.parsed;
       var s = newState();

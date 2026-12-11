@@ -1,4 +1,4 @@
-/* Split Receipt – service worker: install to home screen and work offline.
+/* kirakira – service worker: install to home screen and work offline.
  *
  * App files (same origin): network first, so updates show up right away; the cached copy is
  * used when offline.
@@ -7,7 +7,7 @@
  *
  * Bump VERSION when the list of app files changes.
  */
-var VERSION = 'v1';
+var VERSION = 'v4';
 var APP_CACHE = 'split-receipt-app-' + VERSION;
 var CDN_CACHE = 'split-receipt-cdn-v1';
 

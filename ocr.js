@@ -1,5 +1,5 @@
 /*
- * Split Receipt – read a receipt photo in the browser with Tesseract.js.
+ * kirakira – read a receipt photo in the browser with Tesseract.js.
  * The photo never leaves the device: Tesseract runs locally (WebAssembly).
  * The library, reader engine and English data come from the jsDelivr CDN once; the service
  * worker (sw.js) keeps them, so reading also works offline afterwards.
@@ -245,6 +245,139 @@
    * onProgress({ stage: 'Preparing photo' | 'Loading reader' | 'Reading receipt', progress: 0..1 })
    * opts.flatten: true to lift shadows first (used for a second reading).
    */
+  // ---- "Try harder" reading for bent, tilted or small receipts ----------------------------
+
+  /** Integral image of channel 0, for fast box means. */
+  function integral(px, w, h) {
+    var I = new Float64Array((w + 1) * (h + 1));
+    for (var y = 0; y < h; y++) {
+      var row = 0;
+      for (var x = 0; x < w; x++) { row += px[(y * w + x) * 4]; I[(y + 1) * (w + 1) + x + 1] = I[y * (w + 1) + x + 1] + row; }
+    }
+    return I;
+  }
+  function boxMean(I, w, h, x, y, r) {
+    var x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+    return (I[y1 * (w + 1) + x1] - I[y0 * (w + 1) + x1] - I[y1 * (w + 1) + x0] + I[y0 * (w + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+  }
+
+  /** Ink pixels (dark on fairly bright paper) of a small copy, as [x, y, x, y, …] plus the scale. */
+  function inkPoints(src, size, minLight) {
+    var s = Math.min(1, size / Math.max(src.width, src.height));
+    var w = Math.round(src.width * s), h = Math.round(src.height * s);
+    var c = document.createElement('canvas'); c.width = w; c.height = h;
+    var ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(src, 0, 0, w, h);
+    var px = ctx.getImageData(0, 0, w, h).data, I = integral(px, w, h), pts = [];
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      var m = boxMean(I, w, h, x, y, 9);
+      if (m > minLight && px[(y * w + x) * 4] < m * 0.7) pts.push(x, y);
+    }
+    return { pts: pts, w: w, h: h, s: s };
+  }
+
+  /**
+   * Straighten a tilted or bent receipt: find the slant of the text lines in horizontal bands
+   * and shift each column up/down so every line becomes level.
+   */
+  function straighten(src) {
+    var ink = inkPoints(src, 700, 120), pts = ink.pts, h = ink.h, cx = ink.w / 2;
+    var BANDS = 8, half = h / BANDS * 0.8, est = [];
+    for (var b = 0; b < BANDS; b++) {
+      var yc = (b + 0.5) * h / BANDS, best = 0, bestS = -1;
+      for (var a = -15; a <= 15; a += 0.5) {
+        var t = Math.tan(a * Math.PI / 180), hist = new Float32Array(h + 200);
+        for (var k = 0; k < pts.length; k += 2) {
+          var y = pts[k + 1];
+          if (Math.abs(y - yc) > half) continue;
+          var ry = Math.round(y - t * (pts[k] - cx)) + 100;
+          if (ry >= 0 && ry < hist.length) hist[ry]++;
+        }
+        var S = 0; // sharp rows = level text lines
+        for (var i = 1; i < hist.length; i++) { var d = hist[i] - hist[i - 1]; S += d * d; }
+        if (S > bestS) { bestS = S; best = a; }
+      }
+      est.push({ y: yc / ink.s, t: Math.tan(best * Math.PI / 180) });
+    }
+    var slope = function (y) {
+      if (y <= est[0].y) return est[0].t;
+      for (var i = 1; i < est.length; i++) {
+        if (y <= est[i].y) { var f = (y - est[i - 1].y) / (est[i].y - est[i - 1].y); return est[i - 1].t * (1 - f) + est[i].t * f; }
+      }
+      return est[est.length - 1].t;
+    };
+    var W = src.width, H = src.height, CX = W / 2;
+    var g = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+    var out = document.createElement('canvas'); out.width = W; out.height = H;
+    var octx = out.getContext('2d'), od = octx.createImageData(W, H), o = od.data;
+    for (var y2 = 0; y2 < H; y2++) {
+      var tt = slope(y2);
+      for (var x2 = 0; x2 < W; x2++) {
+        var sy = y2 + tt * (x2 - CX), y0 = Math.floor(sy), f2 = sy - y0, v = 255;
+        if (y0 >= 0 && y0 + 1 < H) v = g[(y0 * W + x2) * 4] * (1 - f2) + g[((y0 + 1) * W + x2) * 4] * f2;
+        var j = (y2 * W + x2) * 4;
+        o[j] = o[j + 1] = o[j + 2] = v; o[j + 3] = 255;
+      }
+    }
+    octx.putImageData(od, 0, 0);
+    return out;
+  }
+
+  /** Cut away hands, tables and bags: keep the area where the receipt text is. */
+  function cropToText(src) {
+    var ink = inkPoints(src, 600, 150), col = new Float32Array(ink.w), row = new Float32Array(ink.h);
+    for (var k = 0; k < ink.pts.length; k += 2) { col[ink.pts[k]]++; row[ink.pts[k + 1]]++; }
+    var range = function (a) {
+      var sm = [], mx = 0, i, j;
+      for (i = 0; i < a.length; i++) {
+        var t = 0, n = 0;
+        for (j = Math.max(0, i - 6); j <= Math.min(a.length - 1, i + 6); j++) { t += a[j]; n++; }
+        sm.push(t / n); if (t / n > mx) mx = t / n;
+      }
+      var lo = 0, hi = a.length - 1;
+      while (lo < hi && sm[lo] <= mx * 0.15) lo++;
+      while (hi > lo && sm[hi] <= mx * 0.15) hi--;
+      return [lo / ink.s, (hi + 1) / ink.s];
+    };
+    var cr = range(col), rr = range(row), padX = src.width * 0.03, padY = src.height * 0.03;
+    var x0 = Math.max(0, Math.round(cr[0] - padX)), x1 = Math.min(src.width, Math.round(cr[1] + padX));
+    var y0 = Math.max(0, Math.round(rr[0] - padY)), y1 = Math.min(src.height, Math.round(rr[1] + padY));
+    if (x1 - x0 < src.width * 0.2 || y1 - y0 < src.height * 0.2) return src; // found nothing sensible
+    var out = document.createElement('canvas');
+    out.width = x1 - x0; out.height = y1 - y0;
+    out.getContext('2d').drawImage(src, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+    return out;
+  }
+
+  /** Black text on white, judged against the local background (handles uneven light). */
+  function threshold(src) {
+    var W = src.width, H = src.height, ctx = src.getContext('2d', { willReadFrequently: true });
+    var data = ctx.getImageData(0, 0, W, H), px = data.data, I = integral(px, W, H);
+    var r = Math.max(15, Math.round(W * 0.02));
+    var out = new Uint8ClampedArray(px.length);
+    for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) {
+      var i = (y * W + x) * 4, v = px[i] < boxMean(I, W, H, x, y, r) * 0.8 ? 0 : 255;
+      out[i] = out[i + 1] = out[i + 2] = v; out[i + 3] = 255;
+    }
+    data.data.set(out);
+    ctx.putImageData(data, 0, 0);
+    return src;
+  }
+
+  var DEEP_WIDTH = 1500, DEEP_MAX_HEIGHT = 4200;
+
+  /** Straighten, crop to the receipt, enlarge so the text is big, then threshold. */
+  function deepPrepare(canvas) {
+    var c = cropToText(straighten(canvas));
+    var k = Math.min(DEEP_WIDTH / c.width, DEEP_MAX_HEIGHT / c.height);
+    var out = document.createElement('canvas');
+    out.width = Math.round(c.width * k); out.height = Math.round(c.height * k);
+    var ctx = out.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(c, 0, 0, out.width, out.height);
+    return threshold(out);
+  }
+
   function readReceipt(file, onProgress, opts) {
     opts = opts || {};
     var mine = { cancelled: false, worker: null };
@@ -260,6 +393,7 @@
     report('Preparing photo', 0);
     var canvas;
     return prepareImage(file, opts.flatten)
+      .then(function (c) { check(); return opts.deep ? deepPrepare(c) : c; })
       .then(function (c) { canvas = c; check(); report('Loading reader', 0); return Promise.all([loadTesseract(), loadAssets()]); })
       .then(function (loaded) {
         check();

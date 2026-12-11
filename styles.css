@@ -1,11 +1,16 @@
 :root {
-  --accent: #0b7a4b;
-  --accent-dark: #075c38;
-  --accent-soft: #e6f4ec;
+  /* Warm beige/peach theme. Peach fills carry dark brown text; the burnt orange is for
+     links, borders and ticks on white/cream (contrast ≥ 4.5:1). */
+  --pastel: #f6c89a;
+  --pastel-active: #f0b47a;
+  --on-pastel: #4a2508;
+  --accent: #b5530f;
+  --accent-dark: #9c4610;
+  --accent-soft: #fbefe3;
   --text: #1a1a1a;
   --muted: #595959;
-  --line: #dcdcdc;
-  --bg: #ffffff;
+  --line: #e6dccf;
+  --bg: #fdf8f2;
   --warn-bg: #fff4d6;
   --warn-text: #5c3f00;
   --danger: #b3261e;
@@ -41,15 +46,21 @@ button { font: inherit; cursor: pointer; }
   font-weight: 600;
   border: 2px solid transparent;
 }
-.primary { background: var(--accent); color: #fff; }
-.primary:active { background: var(--accent-dark); }
+.primary { background: var(--pastel); color: var(--on-pastel); }
+.primary:active { background: var(--pastel-active); }
 .secondary { background: #fff; color: var(--accent); border-color: var(--accent); }
 .danger { background: #fff; color: var(--danger); border-color: var(--danger); }
 .wide { width: 100%; }
+/* Secondary actions: soft pill buttons, no underlines. */
 .link {
-  background: none; border: none; color: var(--accent);
-  font-weight: 600; min-height: 44px; padding: 0 4px; text-decoration: underline;
+  background: var(--accent-soft); border: none; color: var(--accent);
+  font-weight: 600; min-height: 44px; padding: 0 20px; border-radius: 999px;
+  text-decoration: none;
 }
+.link:active { background: #d6e7f6; }
+/* Quiet text-only action ("Type items instead"). */
+.link.small { background: none; color: var(--muted); font-weight: 500; padding: 0 12px; }
+.link.small:active { background: var(--accent-soft); }
 :focus-visible { outline: 3px solid #1a5fd0; outline-offset: 2px; }
 
 /* Inputs */
@@ -91,6 +102,11 @@ label input { margin-top: 4px; color: var(--text); }
 .item.selected .check::after { content: ""; width: 6px; height: 11px; border: solid #fff; border-width: 0 2.5px 2.5px 0; transform: translateY(-1px) rotate(45deg); }
 .item .name { flex: 1; font-size: 1.05rem; }
 .item .price { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+/* Item found in the photo but its price wasn't readable. */
+.item .price.needs-price {
+  font-size: 0.9rem; font-weight: 600; color: #7a4a00; background: var(--warn-bg);
+  padding: 4px 10px; border-radius: 999px; white-space: nowrap;
+}
 
 .split {
   display: flex; align-items: center; gap: 8px;
@@ -110,6 +126,12 @@ label input { margin-top: 4px; color: var(--text); }
   font-weight: 600; color: var(--accent); cursor: pointer;
 }
 .totals-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 8px 0; }
+.signed { display: flex; gap: 6px; align-items: stretch; }
+.signed input { flex: 1; min-width: 0; }
+.sign-btn {
+  min-width: 44px; min-height: 44px; border: 1.5px solid var(--accent); border-radius: 10px;
+  background: #fff; color: var(--accent); font-size: 1.2rem; font-weight: 700;
+}
 
 /* Bottom bar */
 .bottom-bar {
@@ -159,7 +181,12 @@ dialog .row label:not(.qty) { flex: 1; }
 
 /* Small helpers */
 .small { font-size: 0.88rem; }
-.back-btn { margin-left: -4px; }
+.back-btn {
+  width: 44px; height: 44px; margin-left: -10px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: none; border: none; border-radius: 12px; color: var(--accent); cursor: pointer;
+}
+.back-btn:active { background: var(--accent-soft); }
 .top h1 { margin-top: 0; }
 
 /* Screen 1: Snap */
@@ -168,20 +195,20 @@ dialog .row label:not(.qty) { flex: 1; }
   display: flex; flex-direction: column;
   padding-bottom: calc(24px + env(safe-area-inset-bottom));
 }
-.app-title { text-align: center; font-size: 1.3rem; color: var(--accent); margin: 8px 0 16px; }
+.app-title { text-align: center; font-size: 1.6rem; font-weight: 800; letter-spacing: -0.02em; color: var(--accent); margin: 8px 0 16px; }
 .snap-main {
   flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 8px; padding: 24px 0;
 }
 .snap-btn {
-  width: 210px; height: 210px; border-radius: 50%;
-  border: none; background: var(--accent); color: #fff;
+  width: 180px; height: 180px; border-radius: 32px;
+  border: none; background: var(--pastel); color: var(--on-pastel);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
   font-size: 1.3rem; font-weight: 700;
-  box-shadow: 0 10px 28px rgba(11, 122, 75, 0.35);
+  box-shadow: 0 10px 28px rgba(181, 83, 15, 0.22);
   margin-bottom: 12px;
 }
-.snap-btn:active { background: var(--accent-dark); transform: scale(0.98); }
+.snap-btn:active { background: var(--pastel-active); transform: scale(0.98); }
 
 .recent h2 { margin: 0 0 6px; font-weight: 600; }
 .recent-list { list-style: none; margin: 0; padding: 0; }
@@ -253,10 +280,13 @@ dialog .row label:not(.qty) { flex: 1; }
 .add-person input { flex: 1; margin: 0; }
 .add-person .secondary { min-height: 44px; }
 .suggestions { margin-top: 10px; }
-.chip.suggestion {
-  border: 1.5px dashed #8a8a8a; border-radius: 999px; color: var(--muted);
-  font-weight: 500; padding: 0 14px; background: #fff;
+.suggestion-group {
+  display: inline-flex; align-items: stretch;
+  border-radius: 999px; overflow: hidden; background: var(--accent-soft);
 }
+.chip.suggestion { color: var(--accent-dark); font-weight: 600; padding: 0 4px 0 16px; }
+.chip.suggestion.solo { padding: 0 16px; }
+.suggestion-group .chip-remove { min-width: 40px; border-left: none; color: var(--accent); opacity: 0.7; }
 
 .friends .item.selected { border-color: var(--pc); background: #fff; box-shadow: inset 0 0 0 1px var(--pc); }
 .friends .item.selected .check { background: var(--pc); border-color: var(--pc); }
@@ -291,7 +321,7 @@ dialog .row label:not(.qty) { flex: 1; }
 /* Receipt name (screen 2) */
 .name-field { margin: 0 0 6px; }
 .name-field input {
-  border: none; border-bottom: 1.5px dashed #8a8a8a; border-radius: 0;
+  border: none; border-bottom: 1.5px dashed #8a8a8a; border-radius: 0; background: transparent;
   padding: 4px 0; min-height: 40px; font-weight: 600; color: var(--muted); margin: 0;
 }
 .name-field input:focus { color: var(--text); border-bottom-color: var(--accent); outline: none; }
@@ -306,3 +336,6 @@ dialog .row label:not(.qty) { flex: 1; }
   border: 1.5px solid var(--line); background: #fff; color: var(--muted);
 }
 .recent-delete:active { color: var(--danger); border-color: var(--danger); }
+
+/* Breathing room between "+ Add item" and "+ Split with friends". */
+.friends-link { margin: 20px 0; } /* same space above and below */

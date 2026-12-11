@@ -1,5 +1,5 @@
 /*
- * Split Receipt – turn OCR text into items and receipt totals.
+ * kirakira – turn OCR text into items and receipt totals.
  * Pure functions only. Works in the browser (window.ReceiptParser) and in Node (tests).
  *
  * Real receipts and real OCR are messy, so the parser is forgiving:
@@ -19,7 +19,7 @@
 
   // Line kinds, checked in this order against the text before the price.
   var PAYMENT = /\b(cash|change|tender(ed)?|paid|payment|visa|master(card)?|amex|card|debit|credit|balance|baki|tunai|e-?wallet|tng|touch\s*n\s*go|grab\s*pay|boost|duitnow|qr\s*pay)\b/;
-  var SUBTOTAL = /sub\s*-?\s*t[o0]?ta?l?|total\s*(sales|before|excl?|exclusive|b4)|\bexc(l|\.)?\s*(of\s*)?tax|before\s*tax/;
+  var SUBTOTAL = /sub\s*-?\s*t[o0]?ta?l?|total\s*(sales|before|excl?|exclusive|b4)|\bex[ce]l?\.?\s*(of\s*)?tax|before\s*tax/;
   var TAX = /\bsst\b|\bgst\b|\btax\b|\bcukai\b|\bvat\b|service\s*tax/;
   var SERVICE = /serv(ice|\.)?|\bsvc\b|\bs\/c\b|\bsc\b|\bchg\b|charge\W*\d+\s*%/;
   var DISCOUNT = /disc(ount)?\b|diskaun|promo|voucher|\bless\b/;
@@ -54,6 +54,7 @@
     return String(line)
       .replace(/[‘’“”]/g, "'")
       .replace(/(\d)\s*([.,])\s+(\d{2})(?!\d)/g, '$1$2$3')
+      .replace(/\s{4,}[^\s\d]{1,2}$/, '') // speck far out in the right margin ("Teow        Ca")
       .replace(/\s+/g, ' ')
       .trim();
   }
@@ -107,6 +108,7 @@
       .replace(/[|_=~{}<>\[\]]/g, ' ')
       .replace(/^[^A-Za-z0-9(]+/, '')
       .replace(/^\([A-Z]\)\s*/i, '')        // StoreHub "(P)" tag
+      .replace(/^(?:\S{1,2}\s+)?\W?\s*\S{0,2}\(?[Pp]\)\s+/, '') // …misread: "Lop)", "J *(P)"
       .replace(/[\s.:;,\-*~]+$/, '')
       .replace(/\s+/g, ' ')
       .trim());
@@ -127,7 +129,9 @@
     var tokens = name.split(' ');
     var firstDigit = tokens.findIndex(function (t) { return /\d/.test(t); });
     if (firstDigit > 0 && firstDigit <= 3 &&
-        tokens.slice(0, firstDigit).every(function (t) { return t.length <= 2; })) {
+        tokens.slice(0, firstDigit).every(function (t) {
+          return t.length <= 2 || (t.length <= 4 && /[^A-Za-z0-9]/.test(t)); // "a", "|", "'WN"
+        })) {
       name = tokens.slice(firstDigit).join(' ');
     }
 
@@ -137,10 +141,10 @@
       qty = +m[2]; name = m[1];
     } else if ((m = name.match(/^(.+?)\s+(\d{1,3})$/)) && unitSen && Math.abs(+m[2] * unitSen - sen) <= 1) {
       qty = +m[2]; name = m[1];
-    } else if ((m = name.match(/^((?:\d{1,2}\s+){1,3})(\S.*)$/))) {
+    } else if ((m = name.match(/^((?:[^\sA-Za-z0-9]?\d{1,2}\s+){1,3})(\S.*)$/))) {
       // Leading quantity column. OCR sometimes repeats it or adds a stray digit ("1 1 901B.",
-      // "2 1 E3.LE"): the number next to the name is the quantity.
-      var nums = m[1].trim().split(/\s+/).map(Number);
+      // "2 1 E3.LE", "$2 1 E3.LE"): the number next to the name is the quantity.
+      var nums = m[1].trim().split(/\s+/).map(function (t) { return +t.replace(/\D/g, ''); });
       var q = nums[nums.length - 1];
       if (q >= 1 && q <= 20) { qty = q; name = m[2]; }
     }
@@ -155,6 +159,7 @@
 
     // Menu code: "256A.", "702A,", "G8.MINERAL", "£3.LE", "C2 ", "B15.", "BV001", "89" (OCR for B9)
     name = name.replace(/^[^\w\s(£€$]+\s*/, '');
+    var beforeCode = name;
     name = name
       .replace(/^[^\sA-Za-z0-9]?[A-Za-z]{0,2}\d[\dA-Za-z]{0,4}[.,!](?=[A-Za-z(])/, '')              // glued
       .replace(/^[^\sA-Za-z0-9]?[A-Za-z]{0,2}\d(?:[\dA-Za-z!|]{0,4}[\d.,!])?\s+(?=[A-Za-z(])/, ''); // spaced
@@ -162,9 +167,28 @@
     // "Ice Lemon Tea @3.20 x 3": unit price left over after removing the quantity.
     name = name.replace(/\s*@\s*\d{1,4}[.,]\d{2}$/, '');
 
+    var coded = name !== beforeCode, rawName = name;
     name = tidyName(name);
     if (letters(name) < 2) return null;
-    return { name: name, qty: qty > 0 ? qty : 1, priceSen: sen };
+    var item = { name: name, qty: qty > 0 ? qty : 1, priceSen: sen };
+    // Remembered for fixMissedCodes(), removed before returning the receipt.
+    Object.defineProperty(item, '_code', { value: { coded: coded, raw: rawName }, enumerable: false });
+    return item;
+  }
+
+  /**
+   * Most items had a menu code ("B5 CHICKEN…") but some didn't: there the code was probably
+   * misread as letters ("BG GARLIC…" for B9). Drop a leading 2-character capital code.
+   */
+  function fixMissedCodes(items) {
+    var withInfo = items.filter(function (it) { return it._code; });
+    var coded = withInfo.filter(function (it) { return it._code.coded; }).length;
+    if (withInfo.length < 3 || coded < withInfo.length / 2) return;
+    withInfo.forEach(function (it) {
+      if (it._code.coded) return;
+      var m = it._code.raw.match(/^[A-Z][A-Z0-9]\s+([A-Z]{2,}.*)$/);
+      if (m && letters(m[1]) >= 4) it.name = tidyName(m[1]);
+    });
   }
 
   /**
@@ -269,12 +293,30 @@
       }
 
       var kind = kindOf(p.label);
+      if (kind && !itemsDone && items.length && (kind === 'subtotal' || kind === 'total')) {
+        // A bulleted item name ("*(P) Take Away Charges") whose price row OCR couldn't read:
+        // keep the item with no price so it can be filled in, rather than losing it.
+        var orphan = pending.filter(function (l) { return /^[*+•«]/.test(l) && hasLongWord(l) && !kindOf(l); }).pop();
+        if (orphan) {
+          var on = tidyName(orphan);
+          if (letters(on) >= 4) items.push({ name: on, qty: 1, priceSen: 0 });
+        }
+      }
       if (kind) pending = [];
+      // Service/tax lines after the total belong to a summary ("SST @ 6% 102.00 6.12") when the
+      // charge was already read; a "tax" as large as a third of the subtotal is the taxable amount.
+      function isRealCharge(k, sen) {
+        if (totals.length && c[k] !== null) return false;
+        var base = c.subtotal !== null ? c.subtotal : sumItems();
+        return !(base > 0 && sen > base * 0.3);
+      }
       switch (kind) {
         case 'payment': payments.push(Math.abs(p.sen)); return;
         case 'subtotal': if (c.subtotal === null) c.subtotal = Math.abs(p.sen); itemsDone = true; return;
-        case 'tax': add('tax', Math.abs(p.sen)); return;
-        case 'service': add('service', Math.abs(p.sen)); return;
+        case 'tax':
+        case 'service':
+          if (!isRealCharge(kind, Math.abs(p.sen))) return;
+          add(kind, Math.abs(p.sen)); return;
         case 'discount': add('discount', Math.abs(p.sen)); return;
         case 'rounding': add('rounding', p.sen); return;
         case 'total': totals.push(Math.abs(p.sen)); itemsDone = true; return;
@@ -317,6 +359,12 @@
       }
     }
 
+    // Rounding printed with a dash OCR can't read ("— RM 0.02" → "~RM 0.02"): the total says which way.
+    if (c.rounding && c.total !== null && c.subtotal !== null) {
+      var off = expectedTotal(c) - c.total;
+      if (Math.abs(off - 2 * c.rounding) <= 1) c.rounding = -c.rounding;
+    }
+
     // Grand total unreadable, but the card/cash line shows the amount paid: use it if it adds up.
     if (c.total === null && c.subtotal !== null) {
       var expected = expectedTotal(c);
@@ -324,6 +372,7 @@
       if (paid !== undefined) c.total = paid;
     }
 
+    fixMissedCodes(items);
     return { name: pickName(header), items: items, charges: c };
   }
 
@@ -360,11 +409,31 @@
    * from the reading whose items add up, and the charges from the one whose charges add up.
    * Otherwise the reading with the better score wins.
    */
+  /**
+   * Neither reading adds up: take items the other reading found that this one missed
+   * (different name). Allow a small overshoot of the subtotal: another item may be misread,
+   * and the "doesn't add up" warning stays so it can be checked.
+   */
+  function addMissedItems(items, others, subtotal) {
+    var key = function (n) { return n.toLowerCase().replace(/[^a-z]/g, '').slice(0, 10); };
+    var have = items.map(function (it) { return key(it.name); });
+    var sum = items.reduce(function (t, it) { return t + it.priceSen; }, 0);
+    var out = items.slice();
+    others.forEach(function (it) {
+      var k = key(it.name);
+      if (k.length < 4 || have.some(function (h) { return h.indexOf(k.slice(0, 6)) >= 0 || k.indexOf(h.slice(0, 6)) >= 0; })) return;
+      if (!hasLongWord(it.name) || sum + it.priceSen > subtotal * 1.05 + 1) return;
+      out.push(it); have.push(k); sum += it.priceSen;
+    });
+    return out;
+  }
+
   function mergeReadings(a, b) {
     var best = scoreParse(b).score > scoreParse(a).score ? b : a;
     var other = best === a ? b : a;
     if (a.charges.subtotal === null || a.charges.subtotal !== b.charges.subtotal) return best;
-    var items = itemsMatchSubtotal(best) ? best.items : itemsMatchSubtotal(other) ? other.items : best.items;
+    var items = itemsMatchSubtotal(best) ? best.items : itemsMatchSubtotal(other) ? other.items :
+      addMissedItems(best.items, other.items, a.charges.subtotal);
     var charges = chargesMatchTotal(best) ? best.charges : chargesMatchTotal(other) ? other.charges : best.charges;
     return { name: a.name || b.name, items: items, charges: charges };
   }
