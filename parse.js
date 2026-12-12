@@ -53,7 +53,13 @@
   function cleanLine(line) {
     return String(line)
       .replace(/[‘’“”]/g, "'")
+      .replace(/™/g, '*')
+      .replace(/[®©]/g, '')
       .replace(/(\d)\s*([.,])\s+(\d{2})(?!\d)/g, '$1$2$3')
+      // "RM1 41", "M131 50": the decimal point read as a space (R sometimes lost) …
+      .replace(/(^|\s)R?M(\d{1,4}) (\d{2})(?=\s|$)/g, '$1RM$2.$3')
+      // … or dropped ("RM3160"). Only with the RM prefix, where a plain number can't be meant.
+      .replace(/(^|\s)RM(\d{1,4})(\d{2})(?=\s|$)/g, '$1RM$2.$3')
       .replace(/\s{4,}[^\s\d]{1,2}$/, '') // speck far out in the right margin ("Teow        Ca")
       .replace(/\s+/g, ' ')
       .trim();
@@ -67,12 +73,13 @@
   /** "Nasi Lemak 12.90 SR" → { label: "Nasi Lemak", sen: 1290, weak: false }, or null if no price at the end. */
   function splitPrice(line) {
     var tokens = line.split(' ');
-    for (var drop = 0; drop <= 3 && drop < tokens.length; drop++) {
+    for (var drop = 0; drop <= 5 && drop < tokens.length; drop++) {
       var idx = tokens.length - 1 - drop;
       var tok = fixNumber(tokens[idx]);
       var strong = PRICE_TOKEN.test(tok) && /\d/.test(tok);
       var weak = !strong && WEAK_PRICE.test(tok);
-      if (strong || weak) {
+      // Up to 3 specks after any price; up to 5 after an "RM12.34" price (a clear price).
+      if ((strong || weak) && (drop <= 3 || (strong && /^\(?-?RM/i.test(tok)))) {
         var label = tokens.slice(0, idx);
         if (label.length && /^RM$/i.test(label[label.length - 1])) label.pop();
         var sen = toSen(weak ? tok + '0' : tok);
@@ -118,8 +125,15 @@
    * "2 x Teh Tarik", "Teh Tarik x2", "2 Teh Tarik 3.50", "wv 1 256A. Sirap Bandung", "— 1 £3.LE SIGNATURE"
    * → { name, qty, priceSen }, or null if there is no usable name.
    */
-  function parseItem(label, sen) {
+  function parseItem(label, sen, colQty) {
     var name = label, qty = 1, m, unitSen = null;
+    if (colQty) {
+      // The quantity has its own column ("XLB Chic*10     1     RM29.72"): the name is all text.
+      qty = colQty;
+      name = tidyName(name.replace(/\s+\d{1,2}$/, ''));
+      if (letters(name) < 2) return null;
+      return { name: name, qty: qty, priceSen: sen };
+    }
 
     // Unit price just before the line total.
     m = name.match(/^(.*?)\s*@?\s*(\d{1,4}[.,]\d{2})$/);
@@ -127,7 +141,7 @@
 
     // OCR specks before the quantity / menu-code column ("a |", "R= Sa", "SB").
     var tokens = name.split(' ');
-    var firstDigit = tokens.findIndex(function (t) { return /\d/.test(t); });
+    var firstDigit = tokens.findIndex(function (t) { return /^[^\sA-Za-z0-9]?[A-Za-z]{0,2}\d/.test(t); });
     if (firstDigit > 0 && firstDigit <= 3 &&
         tokens.slice(0, firstDigit).every(function (t) {
           return t.length <= 2 || (t.length <= 4 && /[^A-Za-z0-9]/.test(t)); // "a", "|", "'WN"
@@ -228,6 +242,58 @@
 
   function hasLongWord(s) { return /[A-Za-z]{4,}/.test(s); }
 
+  // Common menu words. A misread word of 5+ letters one letter away (two for 6+ letters) from
+  // exactly one of these, sharing its first or last 3 letters, is corrected: "Anrimp" → "Shrimp".
+  // Shorter words are left alone, so real words like "Take" or "Chic" are never "fixed".
+  var MENU_WORDS = ('add ais americano apple ayam bandung beef bihun black broth bun buns burger cake canai ' +
+    'carbonara chai char charges cheese chicken chilli choc chocolate cincau coffee cold combo crispy ' +
+    'curry daging dessert disposable drink dumpling dumplings egg extra fish french fried fries garlic ' +
+    'goreng green honey iced ikan jelly juice kambing kampung kari kopi kuey kway laksa lamb large ' +
+    'latte lemak lemon lemonade lime limau lychee mamak mango matcha mee milk milo mineral mocha ' +
+    'mushroom mutton nasi noodle noodles orange pasta peach plain platter prawn regular rendang rice ' +
+    'roll rolls roti salad salmon sambal satay sauce sayur set signature sirap small soup sour spaghetti ' +
+    'sandwich shrimp smoothie sparkling special spicy spring squid steak sotong sweet takeaway tarik tauhu tea teh telur teow ' +
+    'toast tofu udang vanilla waffle wanton water watermelon wings wonton yuzu cappuccino espresso omelette pancake').split(' ');
+
+  function editDistance(a, b) {
+    var prev = [], cur, i, j;
+    for (j = 0; j <= b.length; j++) prev[j] = j;
+    for (i = 1; i <= a.length; i++) {
+      cur = [i];
+      for (j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      }
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+
+  function fixWords(name) {
+    return name.replace(/[A-Za-z]{5,}/g, function (word) {
+      var w = word.toLowerCase();
+      if (MENU_WORDS.indexOf(w) >= 0) return word;
+      var limit = w.length >= 6 ? 2 : 1;
+      var near = MENU_WORDS.filter(function (d) {
+        return d.length >= 5 && Math.abs(d.length - w.length) <= limit &&
+          (d.slice(0, 3) === w.slice(0, 3) || d.slice(-3) === w.slice(-3)) && editDistance(w, d) <= limit;
+      });
+      if (near.length !== 1) return word;
+      var fixed = near[0];
+      if (word === word.toUpperCase()) return fixed.toUpperCase();
+      return /^[A-Z]/.test(word) ? fixed.charAt(0).toUpperCase() + fixed.slice(1) : fixed;
+    });
+  }
+
+  // "Time:2026/12/01 13.56", "Date 01-12-26 14.05": a date line, not an item.
+  var DATE = /\b\d{4}[\/.-]\d{1,2}[\/.-]\d{1,2}\b|\b\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}\b/;
+
+  // A quantity column between the name and the price, far from both:
+  // "XB Chic*10        1          RM29.72". Returns the quantity or 0.
+  function quantityColumn(rawLine) {
+    var m = String(rawLine).match(/^(?=.*[A-Za-z]{2}).*?\S\s{3,}(\d{1,2})\s{3,}\(?-?(?:R?M\s?)?\d/);
+    return m && +m[1] >= 1 && +m[1] <= 50 ? +m[1] : 0;
+  }
+
   /** Restaurant name: the "… Sdn Bhd" company line if there is one, else the first clean header line. */
   function pickName(header) {
     var parts = [];
@@ -269,6 +335,7 @@
     var sumItems = function () { return items.reduce(function (a, it) { return a + it.priceSen; }, 0); };
 
     var payments = [];
+    var loose = []; // unlabelled amounts after the subtotal (labels OCR couldn't read)
 
     raw.forEach(function (rawLine) {
       var line = cleanLine(rawLine);
@@ -321,7 +388,9 @@
         case 'rounding': add('rounding', p.sen); return;
         case 'total': totals.push(Math.abs(p.sen)); itemsDone = true; return;
       }
+      if (itemsDone && !p.weak && !payments.length) loose.push(p.sen);
       if (itemsDone || p.weak) return; // priced lines after the totals are payment info or noise
+      if (DATE.test(p.label)) { pending = []; return; }
 
       if (p.sen < 0) { add('discount', -p.sen); pending = []; return; }
 
@@ -343,7 +412,7 @@
         if (p.sen >= sum * 0.95 && p.sen <= sum * 1.15) { c.subtotal = p.sen; itemsDone = true; return; }
       }
 
-      var item = parseItem(p.label, p.sen);
+      var item = parseItem(p.label, p.sen, quantityColumn(rawLine));
       if (item) items.push(item);
     });
 
@@ -365,6 +434,8 @@
       if (Math.abs(off - 2 * c.rounding) <= 1) c.rounding = -c.rounding;
     }
 
+    fillUnlabelled(c, loose);
+
     // Grand total unreadable, but the card/cash line shows the amount paid: use it if it adds up.
     if (c.total === null && c.subtotal !== null) {
       var expected = expectedTotal(c);
@@ -373,7 +444,38 @@
     }
 
     fixMissedCodes(items);
+    items.forEach(function (it) { it.name = fixWords(it.name); });
     return { name: pickName(header), items: items, charges: c };
+  }
+
+  /**
+   * The labels under the subtotal were unreadable ("557 or RM7 44", "aren M131 50") but the
+   * amounts were read. The largest is the total; a few sen is rounding; about 10% of the
+   * subtotal is service, anything else tax. Used only when it all adds up to that total.
+   */
+  function fillUnlabelled(c, loose) {
+    if (c.subtotal === null || !loose.length || c.tax !== null || c.service !== null) return;
+    var sub = c.subtotal;
+    var total = c.total;
+    var bigs = loose.filter(function (v) { return v >= sub && v <= sub * 1.5; });
+    if (total === null && bigs.length) total = Math.max.apply(null, bigs);
+    if (total === null) return;
+    var t = { subtotal: sub, service: null, tax: null, discount: c.discount, rounding: c.rounding, total: total };
+    var roundingSeen = false;
+    loose.forEach(function (v) {
+      if (v === total || v === sub || v <= 0 || v >= sub * 0.3) return;
+      if (v <= 9) { roundingSeen = true; return; }
+      var key = Math.abs(v / sub - 0.10) <= 0.006 && t.service === null ? 'service' : t.tax === null ? 'tax' : 'service';
+      if (t[key] === null) t[key] = v;
+    });
+    if (t.tax === null && t.service === null) return;
+    // A rounding line was there but its digits are doubtful ("RMo.07" for 0.02): the total decides.
+    if (roundingSeen && t.rounding === null) {
+      var gap = total - expectedTotal(t);
+      if (Math.abs(gap) <= 4) t.rounding = gap;
+    }
+    if (Math.abs(expectedTotal(t) - total) > 1) return;
+    c.service = t.service; c.tax = t.tax; c.rounding = t.rounding; c.total = total;
   }
 
   function expectedTotal(c) {

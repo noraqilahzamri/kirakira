@@ -145,6 +145,38 @@ test('real: StoreHub multi-line items (dbfc2658, low-quality photo)', function (
   assert.strictEqual(r.charges.total, null); // the totals block is too blurred to trust
 });
 
+// Din Tai Fung (IMG_0078, HEIC): receipt held at a slant over an escalator. Prices read as
+// "RM1 41", "RM3160", "RMo.07"; a quantity column sits between names and prices; the
+// Sub-Total / SST / Rounding / Grand Total labels are unreadable, only their amounts survive.
+test('real: Din Tai Fung, slanted, labels under the subtotal unreadable', function () {
+  var r = P.parseReceipt(fixture('dtf-plain.txt'));
+  assert.deepStrictEqual(r.items.map(function (it) { return it.priceSen; }),
+    [2972, 2924, 3160, 1698, 1509, 141]);
+  assert.ok(r.items.every(function (it) { return it.qty === 1; }));
+  assert.strictEqual(r.items[2].name.indexOf('Shrimp'), 0); // "anrimp" corrected
+  assert.deepStrictEqual(r.charges, {
+    subtotal: 12404, service: null,
+    tax: 744,      // unlabelled, ~6% of the subtotal
+    discount: null,
+    rounding: 2,   // read as "0.07"; the total decides
+    total: 13150
+  });
+  assert.ok(P.scoreParse(r).consistent);
+});
+
+test('menu words: misreads fixed, real words left alone', function () {
+  var r = P.parseReceipt('Anrimp Fried Rice 12.90\nButter Kaya Toast 5.50\nTake Away 1.00\nChic Wings 9.90');
+  assert.deepStrictEqual(r.items.map(function (it) { return it.name; }),
+    ['Shrimp Fried Rice', 'Butter Kaya Toast', 'Take Away', 'Chic Wings']);
+});
+
+test('unlabelled amounts are not used when they do not add up', function () {
+  var r = P.parseReceipt('Nasi Lemak 10.00\nTeh Tarik 5.00\nRoti Canai 5.00\nxx 20.00\nyy 3.00\nzz 30.00');
+  assert.strictEqual(r.charges.subtotal, 2000);
+  assert.strictEqual(r.charges.tax, null);
+  assert.strictEqual(r.charges.total, null);
+});
+
 // Same photo after straightening the bent paper and thresholding: the totals block is readable.
 test('real: StoreHub receipt, straightened reading', function () {
   var r = P.parseReceipt(fixture('storehub-straightened.txt'));
