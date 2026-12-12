@@ -244,6 +244,8 @@
    * readReceipt(file, onProgress, opts) → Promise<string> (the OCR text).
    * onProgress({ stage: 'Preparing photo' | 'Loading reader' | 'Reading receipt', progress: 0..1 })
    * opts.flatten: true to lift shadows first (used for a second reading).
+ * opts.deep: straighten bent paper, crop, enlarge and threshold (third reading).
+ * opts.level: rotate the photo level and crop (a reading used for item names only).
    */
   // ---- "Try harder" reading for bent, tilted or small receipts ----------------------------
 
@@ -364,6 +366,51 @@
     return src;
   }
 
+  /**
+   * The tilt of the whole receipt, in degrees: the angle at which the text lines (ink on
+   * paper only, so tables and escalators barely count) line up into the sharpest rows.
+   */
+  function tiltAngle(src) {
+    var ink = inkPoints(src, 800, 140), pts = ink.pts, h = ink.h, cx = ink.w / 2;
+    if (pts.length < 400) return 0;
+    var score = function (a) {
+      var t = Math.tan(a * Math.PI / 180), off = ink.w, hist = new Float32Array(h + 2 * off);
+      for (var k = 0; k < pts.length; k += 2) {
+        var ry = Math.round(pts[k + 1] - t * (pts[k] - cx)) + off;
+        if (ry >= 0 && ry < hist.length) hist[ry]++;
+      }
+      var S = 0;
+      for (var i = 1; i < hist.length; i++) { var d = hist[i] - hist[i - 1]; S += d * d; }
+      return S;
+    };
+    var best = 0, bestS = -1, a, S;
+    for (a = -20; a <= 20; a += 1) { S = score(a); if (S > bestS) { bestS = S; best = a; } }
+    var coarse = best;
+    for (a = coarse - 1; a <= coarse + 1; a += 0.2) { S = score(a); if (S > bestS) { bestS = S; best = a; } }
+    return best;
+  }
+
+  /**
+   * Turn the photo so the text lines are level (a real rotation, not a shear), then cut away
+   * the background. Item names read much better this way on tilted photos; small digits
+   * lower down sometimes read worse, so this reading is used only for item names.
+   */
+  function levelPrepare(src) {
+    var a = tiltAngle(src);
+    if (Math.abs(a) < 0.4) return cropToText(src);
+    var r = -a * Math.PI / 180, cos = Math.abs(Math.cos(r)), sin = Math.abs(Math.sin(r));
+    var W = src.width, H = src.height;
+    var out = document.createElement('canvas');
+    out.width = Math.round(W * cos + H * sin); out.height = Math.round(W * sin + H * cos);
+    var ctx = out.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, out.width, out.height);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.translate(out.width / 2, out.height / 2);
+    ctx.rotate(r);
+    ctx.drawImage(src, -W / 2, -H / 2);
+    return cropToText(out);
+  }
+
   var DEEP_WIDTH = 1500, DEEP_MAX_HEIGHT = 4200;
 
   /** Straighten, crop to the receipt, enlarge so the text is big, then threshold. */
@@ -393,7 +440,7 @@
     report('Preparing photo', 0);
     var canvas;
     return prepareImage(file, opts.flatten)
-      .then(function (c) { check(); return opts.deep ? deepPrepare(c) : c; })
+      .then(function (c) { check(); return opts.deep ? deepPrepare(c) : opts.level ? levelPrepare(c) : c; })
       .then(function (c) { canvas = c; check(); report('Loading reader', 0); return Promise.all([loadTesseract(), loadAssets()]); })
       .then(function (loaded) {
         check();

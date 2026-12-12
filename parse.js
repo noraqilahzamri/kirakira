@@ -540,7 +540,44 @@
     return { name: a.name || b.name, items: items, charges: charges };
   }
 
-  var ReceiptParser = { parseReceipt: parseReceipt, scoreParse: scoreParse, mergeReadings: mergeReadings, splitPrice: splitPrice, parseItem: parseItem };
+  /**
+   * How clean an item name looks: menu words and real-looking words count for it; leftover
+   * codes ("256A.", "C1.le"), stray digits, odd symbols and loose letters count against it.
+   */
+  function nameScore(name) {
+    var tokens = String(name).split(/\s+/).filter(Boolean);
+    var mixed = /[a-z]/.test(name) && /[A-Z]/.test(name);
+    return tokens.reduce(function (sum, tok) {
+      if (/[^A-Za-z0-9*()'&\-\/.,]/.test(tok)) return sum - 3;       // odd symbols
+      if (/^\d|\d[.,]/.test(tok)) return sum - 3;                      // code or stray digit
+      var core = tok.replace(/[^A-Za-z]/g, '');
+      if (MENU_WORDS.indexOf(core.toLowerCase()) >= 0) return sum + 6;
+      if (core.length <= 2) return sum - 1;                               // loose letters
+      if (mixed && core === core.toUpperCase()) return sum - 1;           // "UTA" in "Yuzu Lei UTA"
+      return sum + (/[aeiouy]/i.test(core) ? core.length : 1);
+    }, 0);
+  }
+
+  /**
+   * Item names from a second, straightened reading (better letters on tilted photos), matched
+   * by price: used unless they look worse than the names we have. Prices, quantities and
+   * totals are never taken from it. Only prices that occur once in both lists are matched.
+   */
+  function betterNames(items, others) {
+    var count = function (list, sen) { return list.filter(function (it) { return it.priceSen === sen; }).length; };
+    return items.map(function (it) {
+      if (!it.priceSen || count(items, it.priceSen) !== 1 || count(others, it.priceSen) !== 1) return it;
+      var o = others.find(function (x) { return x.priceSen === it.priceSen; });
+      if (!o || o.name === it.name || letters(o.name) < 3) return it;
+      if (nameScore(o.name) < nameScore(it.name) - 1) return it;
+      var copy = {};
+      Object.keys(it).forEach(function (k) { copy[k] = it[k]; });
+      copy.name = o.name;
+      return copy;
+    });
+  }
+
+  var ReceiptParser = { parseReceipt: parseReceipt, scoreParse: scoreParse, mergeReadings: mergeReadings, betterNames: betterNames, nameScore: nameScore, splitPrice: splitPrice, parseItem: parseItem };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = ReceiptParser;
   else root.ReceiptParser = ReceiptParser;

@@ -533,7 +533,8 @@
       return function (p) {
         if (token !== readingToken) return;
         var reading = p.stage === 'Reading receipt';
-        var label = pass === 2 ? 'Checking again (shadows)' : pass >= 3 ? 'Trying harder (straightening)' : p.stage;
+        var label = pass === 'names' ? 'Tidying item names' : pass === 2 ? 'Checking again (shadows)' :
+          pass >= 3 ? 'Trying harder (straightening)' : p.stage;
         $('reading-stage').textContent = label +
           (reading ? ' · ' + Math.round(p.progress * 100) + '%' : '');
         // Loading 0–30%, reading 30–100%; each later pass restarts the bar.
@@ -562,7 +563,22 @@
       });
     };
 
-    step(0, null).then(function (best) {
+    // One more reading of the photo turned level: its letters are cleaner on tilted photos, so
+    // item names are taken from it where the prices match. Prices and totals stay as they are.
+    var tidyNames = function (best) {
+      if (!best || !best.parsed.items.length || token !== readingToken) return best;
+      return window.OCR.readReceipt(file, progress('names'), { level: true }).then(function (text) {
+        if (token !== readingToken) return best;
+        best.parsed.items = P.betterNames(best.parsed.items, P.parseReceipt(text).items);
+        best.text += '\n\n--- straightened reading (item names) ---\n\n' + text;
+        return best;
+      }, function (err) {
+        if (err && err.name === 'AbortError') throw err;
+        return best; // names stay as first read
+      });
+    };
+
+    step(0, null).then(tidyNames).then(function (best) {
       if (!best || token !== readingToken) return;
       var parsed = best.parsed;
       var s = newState();

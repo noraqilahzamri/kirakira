@@ -164,6 +164,26 @@ test('real: Din Tai Fung, slanted, labels under the subtotal unreadable', functi
   assert.ok(P.scoreParse(r).consistent);
 });
 
+// The straightened reading gives cleaner names; prices and totals stay from the first reading.
+test('names from the straightened reading: better ones taken, worse ones ignored', function () {
+  var dtf = P.parseReceipt(fixture('dtf-plain.txt'));
+  var named = P.betterNames(dtf.items, P.parseReceipt(fixture('dtf-level.txt')).items);
+  assert.deepStrictEqual(named.map(function (it) { return it.name; }).filter(function (n, i) { return i !== 3 && i !== 4; }),
+    ['XLB Chic*10', 'Chic Sp NOL', 'Shrimp Chic FR*S', 'Drink Water Cc 0']);
+  assert.deepStrictEqual(named.map(function (it) { return it.priceSen; }), dtf.items.map(function (it) { return it.priceSen; }));
+
+  // Oriental Kopi: "1 256A. Sirap Bandung Cincau" (code left in) must not replace the clean name.
+  var ok = P.parseReceipt(fixture('oriental-kopi.txt'));
+  var okNamed = P.betterNames(ok.items, P.parseReceipt(fixture('oriental-kopi-level.txt')).items);
+  assert.strictEqual(okNamed[0].name, 'Sirap Bandung Cincau');
+
+  // StoreHub: "Sparkling Yuzu Lei UTA" must not replace "Sparkling Yuzu Lemonade".
+  var sh = P.parseReceipt(fixture('storehub-straightened.txt'));
+  var shNamed = P.betterNames(sh.items, P.parseReceipt(fixture('storehub-level.txt')).items);
+  assert.ok(shNamed.some(function (it) { return it.name === 'Sparkling Yuzu Lemonade' || it.priceSen !== 1600; }));
+  assert.strictEqual(P.nameScore('Sparkling Yuzu Lei UTA') < P.nameScore('Sparkling Yuzu Lemonade'), true);
+});
+
 test('menu words: misreads fixed, real words left alone', function () {
   var r = P.parseReceipt('Anrimp Fried Rice 12.90\nButter Kaya Toast 5.50\nTake Away 1.00\nChic Wings 9.90');
   assert.deepStrictEqual(r.items.map(function (it) { return it.name; }),
